@@ -1,0 +1,112 @@
+version: '3.8'
+
+services:
+
+  minio:
+    image: minio/minio:latest
+    container_name: lakehouse-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password123
+    command: server /data --console-address ":9001"
+    volumes:
+      - ./data/minio_data:/data
+    restart: always
+
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: lakehouse-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5 &&
+      /usr/bin/mc config host add myminio http://minio:9000 admin password123 &&
+      /usr/bin/mc mb myminio/raw-data || true &&
+      /usr/bin/mc mb myminio/gold-data || true &&
+      echo 'Da tao xong 2 bucket: raw-data va gold-data!' &&
+      exit 0
+      "
+
+
+  postgres:
+    image: postgres:14
+    container_name: lakehouse-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: always
+
+
+  trino:
+    image: trinodb/trino:latest
+    container_name: lakehouse-trino
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+      - ./trino/jvm.config:/etc/trino/jvm.config
+      # Mount Driver chuẩn xác để chống lỗi "Cannot check schema"
+      - ./trino/drivers/postgresql-42.7.3.jar:/usr/lib/trino/plugin/iceberg/postgresql-42.7.3.jar
+    depends_on:
+      postgres:
+        condition: service_healthy  # Đợi Postgres xanh đèn mới chạy
+      minio:
+        condition: service_started
+    restart: always
+
+  
+  superset:
+    image: apache/superset:latest
+    container_name: lakehouse-superset
+    ports:
+      - "8088:8088"
+    environment:
+      SUPERSET_SECRET_KEY: 'chuoi_ky_tu_bao_mat_bat_ky_dai_mot_chut'
+      SUPERSET_LOAD_EXAMPLES: "no"
+      # Dùng chung Postgres làm chỗ lưu cấu hình cho Superset
+      SQLALCHEMY_DATABASE_URI: "postgresql://postgres:password123@postgres:5432/postgres"
+      # THÊM DÒNG NÀY VÀO ĐỂ SUPERSET NHÌN THẤY DRIVER TRINO
+      PYTHONPATH: "/app/pythonpath:/app/superset_home/.local/lib/python3.10/site-packages"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trino:
+        condition: service_started
+    
+    # Chạy script tự động cài thư viện kết nối Trino và tạo tài khoản Admin
+    entrypoint: >
+      /bin/sh -c "
+      pip install trino &&
+      superset db upgrade &&
+      superset fab create-admin --username admin --firstname Data --lastname Engineer --email admin@lakehouse.local --password admin &&
+      superset init &&
+      gunicorn -w 2 --timeout 120 -b 0.0.0.0:8088 --limit-request-line 0 --limit-request-field_size 0 'superset.app:create_app()'
+      "
+
+  airflow:
+    image: apache/airflow:2.9.1
+    container_name: lakehouse-airflow
+    ports:
+      - "8081:8080" # Vào web bằng cổng 8081
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      # Dòng này giúp Airflow tự động cài dbt và thư viện Python lúc khởi động
+      - _PIP_ADDITIONAL_REQUIREMENTS=dbt-duckdb pandas boto3 requests
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./ingestion:/opt/airflow/ingestion
+      - ./transform:/opt/airflow/transform
+    command: standalone

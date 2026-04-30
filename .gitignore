@@ -1,0 +1,35 @@
+# Chặn môi trường ảo (Virtual Environment)
+.venv/
+venv/
+env/
+
+# Chặn file tạm của Python
+__pycache__/
+*.pyc
+
+# Chặn dữ liệu khổng lồ (Lakehouse data)
+raw-data/
+gold-data/
+*.parquet
+
+*.duckdb
+
+# Chặn file cấu hình dbt local
+transform/target/
+transform/dbt_packages/
+transform/logs/
+
+# Chặn thư mục của Airflow
+airflow_home/
+standalone_admin_password.txt
+airflow.cfg
+*.db
+
+# Chặn file chứa mật khẩu bí mật (Nếu có)
+.env
+
+# Chặn mật khẩu Telegram
+dags/telegram_secret.py
+
+# Chặn toàn bộ thư mục data sinh ra từ Docker (MinIO, Postgres...)
+data/
